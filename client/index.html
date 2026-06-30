@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title> Аналитика тикетов</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f5f7fa;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #2c3e50;
+            border-bottom: 3px solid #3498db;
+            padding-bottom: 12px;
+        }
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin: 20px 0;
+            flex-wrap: wrap;
+        }
+        .stat-box {
+            background: #ecf0f1;
+            padding: 15px 25px;
+            border-radius: 8px;
+            flex: 1;
+            min-width: 120px;
+            text-align: center;
+        }
+        .stat-box h3 {
+            margin: 0;
+            font-size: 14px;
+            color: #7f8c8d;
+        }
+        .stat-box .number {
+            font-size: 28px;
+            font-weight: bold;
+            color: #2c3e50;
+        }
+        .stat-box .number.error { color: #e74c3c; }
+        .stat-box .number.success { color: #27ae60; }
+        .charts {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-top: 20px;
+        }
+        .chart-box {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+        }
+        .chart-box h3 {
+            text-align: center;
+            color: #34495e;
+            margin: 0 0 10px 0;
+        }
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin: 15px 0;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .input-group label {
+            font-weight: bold;
+        }
+        .input-group input {
+            padding: 8px 12px;
+            border: 1px solid #bdc3c7;
+            border-radius: 4px;
+            flex: 1;
+            min-width: 150px;
+        }
+        .btn {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 24px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .btn:hover {
+            background: #2980b9;
+        }
+        .btn-danger {
+            background: #e74c3c;
+        }
+        .btn-danger:hover {
+            background: #c0392b;
+        }
+        .token-input {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #bdc3c7;
+            border-radius: 6px;
+            font-size: 14px;
+            box-sizing: border-box;
+            margin-bottom: 10px;
+        }
+        .token-input:focus {
+            border-color: #3498db;
+            outline: none;
+        }
+        .error-msg {
+            color: #e74c3c;
+            background: #fde8e8;
+            padding: 10px;
+            border-radius: 6px;
+            display: none;
+        }
+        @media (max-width: 600px) {
+            .charts {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1> Аналитика тикетов</h1>
+
+    <!-- Токен -->
+    <div>
+        <label for="tokenInput" style="font-weight: bold;"> JWT Токен:</label>
+        <input type="text" id="tokenInput" class="token-input" placeholder="Введите токен: Bearer eyJhbGciOiJIUzI1NiIs..." />
+        <button class="btn" onclick="loadData()"> Загрузить аналитику</button>
+        <button class="btn btn-danger" onclick="clearData()"> Очистить</button>
+    </div>
+
+    <div id="errorMsg" class="error-msg"></div>
+
+    <!-- Статистика -->
+    <div class="stats" id="statsContainer">
+        <div class="stat-box">
+            <h3> Всего событий</h3>
+            <div class="number" id="totalEvents">—</div>
+        </div>
+        <div class="stat-box">
+            <h3> Уникальных пользователей</h3>
+            <div class="number" id="uniqueUsers">—</div>
+        </div>
+        <div class="stat-box">
+            <h3> Ошибок</h3>
+            <div class="number error" id="errors">—</div>
+        </div>
+    </div>
+
+    <!-- Графики -->
+    <div class="charts">
+        <div class="chart-box">
+            <h3> По статусам</h3>
+            <canvas id="statusChart"></canvas>
+        </div>
+        <div class="chart-box">
+            <h3> По приоритетам</h3>
+            <canvas id="priorityChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<script>
+    let statusChart = null;
+    let priorityChart = null;
+
+    function showError(msg) {
+        const el = document.getElementById('errorMsg');
+        el.textContent = ' ' + msg;
+        el.style.display = 'block';
+        setTimeout(() => el.style.display = 'none', 5000);
+    }
+
+    function clearData() {
+        document.getElementById('tokenInput').value = '';
+        document.getElementById('totalEvents').textContent = '—';
+        document.getElementById('uniqueUsers').textContent = '—';
+        document.getElementById('errors').textContent = '—';
+        if (statusChart) { statusChart.destroy(); statusChart = null; }
+        if (priorityChart) { priorityChart.destroy(); priorityChart = null; }
+    }
+
+    async function loadData() {
+        const tokenInput = document.getElementById('tokenInput').value.trim();
+        if (!tokenInput) {
+            showError('Введите токен!');
+            return;
+        }
+
+        // Если пользователь ввёл "Bearer " в начале — убираем
+        let token = tokenInput;
+        if (token.startsWith('Bearer ')) {
+            token = token.substring(7);
+        }
+
+        try {
+            const response = await fetch('https://localhost:7020/api/analytics/summary', {
+                headers: {
+                    'Authorization': 'Bearer ' + token
+                }
+            });
+
+            if (!response.ok) {
+                if (response.status === 401) {
+                    showError('Неверный токен! Получите новый через /api/auth/login');
+                } else {
+                    showError('Ошибка сервера: ' + response.status);
+                }
+                return;
+            }
+
+            const data = await response.json();
+
+            // Обновляем статистику
+            document.getElementById('totalEvents').textContent = data.totalEvents || 0;
+            document.getElementById('uniqueUsers').textContent = data.uniqueUsers || 0;
+            document.getElementById('errors').textContent = data.errors || 0;
+
+            // Рисуем график по статусам
+            const statusLabels = data.topStatuses.map(x => x.status);
+            const statusCounts = data.topStatuses.map(x => x.count);
+            renderChart('statusChart', statusLabels, statusCounts, 'Статусы', '#3498db');
+
+            // Рисуем график по приоритетам
+            const priorityLabels = data.topPriorities.map(x => x.priority);
+            const priorityCounts = data.topPriorities.map(x => x.count);
+            renderChart('priorityChart', priorityLabels, priorityCounts, 'Приоритеты', '#e67e22');
+
+        } catch (error) {
+            showError('Ошибка подключения: ' + error.message);
+        }
+    }
+
+    function renderChart(canvasId, labels, data, label, color) {
+        const canvas = document.getElementById(canvasId);
+        const ctx = canvas.getContext('2d');
+
+        // Уничтожаем старый график, если есть
+        if (canvasId === 'statusChart' && statusChart) {
+            statusChart.destroy();
+            statusChart = null;
+        }
+        if (canvasId === 'priorityChart' && priorityChart) {
+            priorityChart.destroy();
+            priorityChart = null;
+        }
+
+        const colors = ['#3498db', '#2ecc71', '#f1c40f', '#e67e22', '#e74c3c'];
+
+        const newChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: labels.length ? labels : ['Нет данных'],
+                datasets: [{
+                    label: label,
+                    data: data.length ? data : [0],
+                    backgroundColor: labels.map((_, i) => colors[i % colors.length]),
+                    borderColor: '#2c3e50',
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: false }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { stepSize: 1 }
+                    }
+                }
+            }
+        });
+
+        if (canvasId === 'statusChart') {
+            statusChart = newChart;
+        } else {
+            priorityChart = newChart;
+        }
+    }
+
+    // Загрузка при нажатии Enter на поле токена
+    document.getElementById('tokenInput').addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            loadData();
+        }
+    });
+</script>
+
+</body>
+</html>
